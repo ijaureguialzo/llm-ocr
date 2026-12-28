@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Callable
 from io import TextIOWrapper
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     import httpx
@@ -28,52 +28,171 @@ load_dotenv(_app_dir / ".env")
 MAX_LONG_SIDE = int(os.getenv("MAX_LONG_SIDE", "1288"))
 LOGS_DIR = Path(os.getenv("LOGS_DIR", "./logs"))
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:1234/v1")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
+SPLASH_BASE_URL = os.getenv("SPLASH_BASE_URL", "http://127.0.0.1:8000/v1")
 LLM_MODEL: str = ""  # siempre se asigna en _select_model() antes de procesar
+LLM_PROVIDER: str = ""  # nombre del proveedor elegido en _select_model() ("LM Studio" | "Ollama" | "Splash")
 STREAM_CHUNK_TIMEOUT = int(os.getenv("STREAM_CHUNK_TIMEOUT", "300"))
 MAX_CONSECUTIVE_ERRORS = int(os.getenv("MAX_CONSECUTIVE_ERRORS", "3"))
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "4096"))
 DEBUG = os.getenv("DEBUG", "false").strip().lower() in {"1", "true", "yes"}
 
 
-def _fetch_models() -> tuple[list[str], str | None]:
-    """Consulta la API de LM Studio y devuelve (lista_modelos, modelo_cargado).
+class _ProviderInfo(TypedDict):
+    """Resultado de la consulta de modelos de un proveedor."""
 
-    Si LM Studio no está disponible se devuelve ([], None) para que el programa
-    salga sin procesar nada.
-    """
+    nombre: str
+    base_url: str
+    modelos: list[str]
+    modelo_cargado: str | None
+
+
+def _strip_v1_suffix(base_url: str) -> str:
+    """Quita el sufijo `/v1` si está presente; si no, devuelve la base cruda."""
+    if base_url.endswith("/v1"):
+        return base_url[: -len("/v1")]
+    return base_url
+
+
+def _empty_provider(nombre: str, base_url: str) -> _ProviderInfo:
+    """Devuelve el diccionario de proveedor vacío (sin modelos, sin cargado)."""
+    return {"nombre": nombre, "base_url": base_url, "modelos": [], "modelo_cargado": None}
+
+
+def _fetch_provider_info(nombre: str, base_url: str) -> _ProviderInfo:
+    """Devuelve los datos del proveedor consultado (LM Studio, Ollama o Splash)."""
+    if nombre == "LM Studio":
+        return _fetch_lm_studio(base_url)
+    if nombre == "Ollama":
+        return _fetch_ollama(base_url)
+    if nombre == "Splash":
+        return _fetch_splash(base_url)
+    raise ValueError(f"Proveedor desconocido: {nombre!r}")
+
+
+def _fetch_lm_studio(base_url: str) -> _ProviderInfo:
+    """Consulta LM Studio: filtra type=="llm" + capabilities.vision y marca el cargado."""
     # Chat completions usa /v1/... pero models usa /api/v1/... (LM Studio)
+    base = _strip_v1_suffix(base_url) + "/api/v1"
     try:
-        base = LLM_BASE_URL.rsplit("/v1", 1)[0] + "/api/v1"
         resp = _httpx().get(f"{base}/models", timeout=5)
         resp.raise_for_status()
-    except Exception:
-        return [], None
-
-    try:
         data = resp.json()
-    except (json.JSONDecodeError, KeyError):
-        return [], None
+    except Exception:
+        return _empty_provider("LM Studio", base_url)
 
-    if isinstance(data, dict) and "error" in data:
-        return [], None
+    if not isinstance(data, dict) or "error" in data:
+        return _empty_provider("LM Studio", base_url)
 
     loaded_model: str | None = None
     all_models: list[str] = []
 
-    models_list = data.get("models") or []
-    for m in models_list:
+    for m in data.get("models") or []:
+        if not isinstance(m, dict):
+            continue
         if m.get("type") != "llm":
             continue
         key = m.get("key")
         if not key:
             continue
+        capabilities = m.get("capabilities") or {}
+        if not isinstance(capabilities, dict) or capabilities.get("vision") is not True:
+            continue
         all_models.append(key)
-        loaded_instances = m.get("loaded_instances")
-        if loaded_instances and len(loaded_instances) > 0:
-            loaded_model = key
+        if loaded_model is None:
+            loaded_instances = m.get("loaded_instances")
+            if loaded_instances and len(loaded_instances) > 0:
+                loaded_model = key
 
     all_models.sort()
-    return all_models, loaded_model
+    return {"nombre": "LM Studio", "base_url": base_url, "modelos": all_models, "modelo_cargado": loaded_model}
+
+
+def _fetch_ollama(base_url: str) -> _ProviderInfo:
+    """Consulta Ollama: filtra capabilities con completion + vision y marca el cargado."""
+    base = _strip_v1_suffix(base_url)
+    try:
+        resp = _httpx().get(f"{base}/api/tags", timeout=5)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception:
+        return _empty_provider("Ollama", base_url)
+
+    if not isinstance(data, dict) or "error" in data:
+        return _empty_provider("Ollama", base_url)
+
+    all_models: list[str] = []
+    for m in data.get("models") or []:
+        if not isinstance(m, dict):
+            continue
+        capabilities = m.get("capabilities")
+        if not isinstance(capabilities, list):
+            continue
+        caps = set(capabilities)
+        if "completion" not in caps or "vision" not in caps:
+            continue
+        name = m.get("name") or m.get("model")
+        if name:
+            all_models.append(name)
+
+    all_models.sort()
+
+    # Modelo cargado: primer modelo de /api/ps que exista en la lista válida.
+    # Si /api/ps falla, el proveedor sigue listado pero sin modelo cargado.
+    loaded_model: str | None = None
+    try:
+        ps_resp = _httpx().get(f"{base}/api/ps", timeout=5)
+        ps_resp.raise_for_status()
+        ps_data = ps_resp.json()
+        valid = set(all_models)
+        for pm in (ps_data or {}).get("models") or []:
+            if not isinstance(pm, dict):
+                continue
+            for key in (pm.get("name"), pm.get("model")):
+                if key and key in valid:
+                    loaded_model = key
+                    break
+            if loaded_model:
+                break
+    except Exception:
+        pass
+
+    return {"nombre": "Ollama", "base_url": base_url, "modelos": all_models, "modelo_cargado": loaded_model}
+
+
+def _fetch_splash(base_url: str) -> _ProviderInfo:
+    """Consulta Splash: filtra data[].vision == true (sin noción de modelo cargado)."""
+    try:
+        resp = _httpx().get(f"{base_url.rstrip('/')}/models", timeout=5)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception:
+        return _empty_provider("Splash", base_url)
+
+    if not isinstance(data, dict) or "error" in data:
+        return _empty_provider("Splash", base_url)
+
+    all_models: list[str] = []
+    for m in data.get("data") or []:
+        if not isinstance(m, dict):
+            continue
+        if m.get("vision") is not True:
+            continue
+        mid = m.get("id")
+        if mid:
+            all_models.append(mid)
+
+    all_models.sort()
+    return {"nombre": "Splash", "base_url": base_url, "modelos": all_models, "modelo_cargado": None}
+
+
+def _fetch_providers() -> list[_ProviderInfo]:
+    """Devuelve los datos de los tres proveedores en orden LM Studio → Ollama → Splash."""
+    return [
+        _fetch_provider_info("LM Studio", LLM_BASE_URL),
+        _fetch_provider_info("Ollama", OLLAMA_BASE_URL),
+        _fetch_provider_info("Splash", SPLASH_BASE_URL),
+    ]
 
 
 # ── Lazy-imports: se cargan la primera vez que se usan, no al arrancar ────────

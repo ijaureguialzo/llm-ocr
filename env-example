@@ -1,4 +1,6 @@
 LLM_BASE_URL=http://localhost:1234/v1
+OLLAMA_BASE_URL=http://127.0.0.1:11434/v1
+SPLASH_BASE_URL=http://127.0.0.1:8000/v1
 LLM_MODEL=allenai/olmocr-2-7b
 DATOS_DIR=./datos
 LOGS_DIR=./logs
