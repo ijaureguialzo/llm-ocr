@@ -304,7 +304,9 @@ def _cancel_current_request() -> None:
         except Exception:
             pass
 
-    if generation_id is not None:
+    # El endpoint de cancelación (/cancel) es específico de LM Studio: para
+    # Ollama y Splash, cerrar el socket HTTP ya interrumpe la petición.
+    if generation_id is not None and LLM_PROVIDER == "LM Studio":
         try:
             _httpx().post(
                 f"{LLM_BASE_URL}/chat/completions/{generation_id}/cancel",
@@ -769,13 +771,11 @@ def convert_pdf_to_images(pdf_path: Path, output_base: Path) -> float:
             return 0.0
         start_page = last_page
         file_mode = "a"
-        print(f"Modelo:     {LLM_MODEL}\n")
         print(f"Reanudando: {output_base}/{pdf_path.name}")
         print(f"Markdown:   {markdown_path}\n")
     else:
         start_page = 0
         file_mode = "w"
-        print(f"Modelo:     {LLM_MODEL}\n")
         print(f"Procesando: {output_base}/{pdf_path.name}")
         print(f"Markdown:   {markdown_path}\n")
 
@@ -814,13 +814,11 @@ def process_image_dir(dir_path: Path, output_base: Path) -> float:
             return 0.0
         start_page = last_page
         file_mode = "a"
-        print(f"Modelo:     {LLM_MODEL}\n")
         print(f"Reanudando: {output_base}/{dir_path.name}/")
         print(f"Markdown:   {markdown_path}\n")
     else:
         start_page = 0
         file_mode = "w"
-        print(f"Modelo:     {LLM_MODEL}\n")
         print(f"Procesando: {output_base}/{dir_path.name}/")
         print(f"Markdown:   {markdown_path}\n")
 
@@ -840,51 +838,88 @@ def process_image_dir(dir_path: Path, output_base: Path) -> float:
 
 
 def _select_model() -> None:
-    """Selector interactivo de modelo LM Studio (espejo de model-select.sh).
+    """Selector interactivo agrupado por proveedor (LM Studio → Ollama → Splash).
 
-    Si hay un modelo cargado se ofrece como opción 0. En modo no interactivo
-    (pipe/redirección) se selecciona automáticamente el cargado o primero.
+    Asigna las globales LLM_MODEL, LLM_PROVIDER y LLM_BASE_URL con el modelo elegido.
+    En modo no interactivo (pipe/redirección) usa automáticamente el primer modelo
+    cargado (LM Studio → Ollama) o el primer modelo de la lista. En modo interactivo
+    muestra la lista agrupada por proveedor con numeración continua 1..N; Enter vacío
+    usa el primer modelo cargado o el primer modelo de la lista, q conserva ningún
+    modelo seleccionado y un número inválido re-pregunta.
+
+    Si no se asigna ningún modelo, main() termina con error.
     """
-    global LLM_MODEL
+    global LLM_MODEL, LLM_PROVIDER, LLM_BASE_URL
 
-    all_models, loaded_model = _fetch_models()
+    # Reiniciar las selecciones: si el usuario cancela o no hay modelos válidos,
+    # las globales se quedan vacías para que main() termine con error.
+    LLM_MODEL = ""
+    LLM_PROVIDER = ""
 
-    if not all_models:
-        return  # LM Studio no disponible, main() comprobará si LLM_MODEL está vacío
+    providers = _fetch_providers()
+
+    # Aplanar la lista por proveedor en un listado global con numeración continua
+    sections: list[dict] = []
+    flat: list[dict] = []
+
+    for info in providers:
+        nombre = info["nombre"]
+        cargado = info["modelo_cargado"]
+        restantes = [m for m in info["modelos"] if m != cargado]
+        seccion = {"nombre": nombre, "base_url": info["base_url"],
+                   "desde": len(flat) + 1, "modelos": []}
+        if cargado:
+            seccion["modelos"].append((cargado, True))
+        seccion["modelos"].extend((m, False) for m in restantes)
+        for modelo, es_cargado in seccion["modelos"]:
+            flat.append({
+                "proveedor": nombre,
+                "base_url": info["base_url"],
+                "modelo": modelo,
+                "cargado": es_cargado,
+            })
+        sections.append(seccion)
+
+    def _usar(entry: dict) -> None:
+        """Asigna las globales de modelo elegido y lo muestra."""
+        global LLM_MODEL, LLM_PROVIDER, LLM_BASE_URL
+        LLM_PROVIDER = entry["proveedor"]
+        LLM_BASE_URL = entry["base_url"]
+        LLM_MODEL = entry["modelo"]
+        print(f"  Usando modelo: {LLM_MODEL} ({LLM_PROVIDER})")
+
+    def _primer_cargado() -> dict | None:
+        """Devuelve el primer modelo cargado (LM Studio → Ollama → Splash)."""
+        for entry in flat:
+            if entry["cargado"]:
+                return entry
+        return None
+
+    if not flat:
+        return  # ningún proveedor tiene modelos válidos: main() terminará con error
 
     is_tty = sys.stdin.isatty()
 
     if not is_tty:
-        # Modo no interactivo: seleccionar cargado o primero sin mostrar lista
-        if loaded_model:
-            LLM_MODEL = loaded_model
-        return  # main() comprobará si LLM_MODEL está vacío
+        # Modo no interactivo: cargado (LM Studio → Ollama) o primer modelo
+        _usar(_primer_cargado() or flat[0])
+        return
 
-    # Modo interactivo: mostrar lista y pedir selección al usuario
+    # Modo interactivo: mostrar la lista agrupada por proveedor y pedir selección
     separador = "-" * 80
-
-    if loaded_model:
-        remaining = [m for m in all_models if m != loaded_model]
-        total = len(all_models)
-
+    for seccion in sections:
         print(separador)
-        print(f"  0\tModelo cargado: {loaded_model}")
-        if remaining:
-            print(separador)
-            for i, m in enumerate(remaining, 1):
-                print(f"  {i}\t{m}")
-            total = len(all_models)
-        else:
-            total = 1
-    else:
+        print(f"  {seccion['nombre']}")
         print(separador)
-        print("\tNo hay ningún modelo cargado.")
-        print(separador)
-        for i, m in enumerate(all_models, 1):
-            print(f"  {i}\t{m}")
-        total = len(all_models)
-
+        if not seccion["modelos"]:
+            print("  no disponible")
+        for i, (modelo, es_cargado) in enumerate(seccion["modelos"]):
+            num = seccion["desde"] + i
+            marca = "  (cargado)" if es_cargado else ""
+            print(f"  {num}\t{modelo}{marca}")
     print(separador)
+
+    total = len(flat)
 
     while True:
         fd = sys.stdin.fileno()
@@ -914,12 +949,10 @@ def _select_model() -> None:
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
-        # Enter vacío → usar modelo cargado o salir sin seleccionar (main() lo comprueba)
+        # Enter vacío → usar modelo cargado (LM Studio → Ollama) o primer modelo
         if not choice.strip():
-            if loaded_model:
-                LLM_MODEL = loaded_model
-                print(f"  Usando modelo: {LLM_MODEL}")
-            return  # main() comprobará si LLM_MODEL está vacío
+            _usar(_primer_cargado() or flat[0])
+            return
 
         # Debe ser un número válido
         try:
@@ -927,27 +960,20 @@ def _select_model() -> None:
         except ValueError:
             continue
 
-        if num < 0 or num > total:
+        if num < 1 or num > total:
             continue
 
-        # Opción 0 = modelo cargado
-        if num == 0:
-            LLM_MODEL = loaded_model
-        else:
-            remaining = [m for m in all_models if m != loaded_model]
-            LLM_MODEL = remaining[num - 1]
-
-        print(f"  Usando modelo: {LLM_MODEL}")
+        _usar(flat[num - 1])
         return
 
 
 def main() -> None:
-    # ── Selección de modelo desde LM Studio ───────────────────────────────────
+    # ── Selección de modelo desde los proveedores ─────────────────────────────
     _select_model()
 
     if not LLM_MODEL:
-        print("No se ha seleccionado ningún modelo.")
-        sys.exit(0)
+        print("Error: no se ha seleccionado ningún modelo.")
+        sys.exit(1)
 
     # ── Parsear argumentos de línea de comandos ───────────────────────────────
     parser = argparse.ArgumentParser(
@@ -1021,6 +1047,7 @@ def _collect_items(root: Path) -> tuple[list[Path], list[Path]]:
 def _main_inner(datos_dir: Path) -> None:
     """Lógica principal del programa (ejecutada bajo el tee de log)."""
     _print_banner()
+    print(f"Modelo:     {LLM_MODEL} ({LLM_PROVIDER})\n")
     pdf_files, image_dirs = _collect_items(datos_dir)
 
     if not pdf_files and not image_dirs:

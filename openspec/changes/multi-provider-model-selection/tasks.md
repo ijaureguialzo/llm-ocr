@@ -7,12 +7,12 @@
 
 ## 2. Selector interactivo agrupado
 
-- [ ] 2.1 Reescribir `_select_model()` para la lista agrupada por proveedor (LM Studio → Ollama → Splash), numeración continua 1..N, modelo cargado marcado y listado al inicio de su sección, secciones vacías para proveedores no disponibles, Enter vacío = primer cargado (LM Studio → Ollama) o el primer modelo, `q` sin selección, número inválido re-pregunta — verificar con `poetry run python ocr.py <dir-vacio>` en pipe (modo no interactivo) y con una entrada interactiva simulada
-- [ ] 2.2 Reasignar `LLM_BASE_URL` y añadir `LLM_PROVIDER` al seleccionar un proveedor; hacer que `call_llm` y el endpoint de cancelación (solo LM Studio) usen la base URL del proveedor elegido — verificar leyendo el código y ejecutando una consulta que imprime «Modelo: <modelo> (<proveedor>)»
+- [x] 2.1 Reescribir `_select_model()` para la lista agrupada por proveedor (LM Studio → Ollama → Splash), numeración continua 1..N, modelo cargado marcado y listado al inicio de su sección, secciones vacías para proveedores no disponibles, Enter vacío = primer cargado (LM Studio → Ollama) o el primer modelo, `q` sin selección, número inválido re-pregunta — verificar con `poetry run python ocr.py <dir-vacio>` en pipe (modo no interactivo) y con una entrada interactiva simulada
+- [x] 2.2 Reasignar `LLM_BASE_URL` y añadir `LLM_PROVIDER` al seleccionar un proveedor; hacer que `call_llm` y el endpoint de cancelación (solo LM Studio) usen la base URL del proveedor elegido — verificar leyendo el código y ejecutando una consulta que imprime «Modelo: <modelo> (<proveedor>)»
 
 ## 3. Salida de error
 
-- [ ] 3.1 Hacer que `main()` imprima un mensaje de error y termine con código distinto de 0 cuando no haya ningún modelo seleccionado — verificar con `LLM_BASE_URL=http://127.0.0.1:1/v1 OLLAMA_BASE_URL=http://127.0.0.1:1/v1 SPLASH_BASE_URL=http://127.0.0.1:1/v1 poetry run python ocr.py <dir-vacio> | echo "exit=$?"` (debe imprimir el mensaje y devolver código distinto de 0)
+- [x] 3.1 Hacer que `main()` imprima un mensaje de error y termine con código distinto de 0 cuando no haya ningún modelo seleccionado — verificar con `LLM_BASE_URL=http://127.0.0.1:1/v1 OLLAMA_BASE_URL=http://127.0.0.1:1/v1 SPLASH_BASE_URL=http://127.0.0.1:1/v1 poetry run python ocr.py <dir-vacio> | echo "exit=$?"` (debe imprimir el mensaje y devolver código distinto de 0)
 
 ## 4. Documentación y verificación final
 
