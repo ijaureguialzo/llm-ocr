@@ -1,0 +1,49 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
+
+# ---- Configuración activa del proyecto ----
+
+operations:
+  apply:
+    guidance:
+      - >-
+        Al terminar cada funcionalidad (una tarea o bloque coherente de
+        tareas), generar los commits necesarios siguiendo Conventional
+        Commits: `tipo(alcance): descripcion` en imperativo (tipos: feat,
+        fix, docs, refactor, test, chore, ci, build, perf), subject de
+        como máximo 72 caracteres y cuerpo explicando el porqué, no el qué.
+      - >-
+        Cada commit creado con ayuda de LLM debe incluir SIEMPRE el trailer
+        de coautoría del agente y LLM que ha hecho el trabajo, con nombre de modelo y
+        proveedor (verificando cada vez cual es el agente y modelo actual).
+        Ejemplo: Co-Authored-By: Pi - mlx-community/Inkling-2-Mini-4bit <noreply@splash>
