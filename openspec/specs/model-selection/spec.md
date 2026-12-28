@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Determina el modelo LM Studio que usará la ejecución. El modelo no se lee de la configuración: se selecciona al arrancar el programa, antes de procesar cualquier entrada.
+Determina el modelo y proveedor (LM Studio, Ollama o Splash) que usará la ejecución. El modelo no se lee de la configuración: se selecciona al arrancar el programa, antes de procesar cualquier entrada.
 
 ## Requirements
 
