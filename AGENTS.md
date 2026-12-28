@@ -2,7 +2,7 @@
 
 ## Descripción del proyecto
 
-`llm-ocr` es una herramienta de línea de comandos que extrae texto de PDFs e imágenes (PNG/JPEG) y lo convierte a Markdown utilizando un LLM local con una API compatible con OpenAI (por defecto, [LM Studio](https://lmstudio.ai/) con el modelo `allenai/olmocr-2-7b`).
+`llm-ocr` es una herramienta de línea de comandos que extrae texto de PDFs e imágenes (PNG/JPEG) y lo convierte a Markdown utilizando un LLM local con una API compatible con OpenAI (LM Studio, Ollama y Splash).
 
 Toda la lógica reside en un único fichero: **`ocr.py`**.
 
@@ -14,8 +14,12 @@ Toda la lógica reside en un único fichero: **`ocr.py`**.
 ocr.py
 ├── Configuración vía .env               (variables de entorno con python-dotenv)
 ├── Lazy-imports                         (_fitz, _httpx: se cargan al primer uso)
-├── _fetch_models()                      (consulta API de LM Studio: /api/v1/models)
-├── _select_model()                      (selector interactivo de modelo al iniciar)
+├── _fetch_providers()                    (consulta los tres proveedores en orden LM Studio → Ollama → Splash)
+│   ├── _fetch_provider_info()            (helper genérico por proveedor)
+│   ├── _fetch_lm_studio()                (/api/v1/models: type llm + capabilities.vision)
+│   ├── _fetch_ollama()                   (/api/tags: completion + vision; /api/ps = cargado)
+│   └── _fetch_splash()                   (/v1/models: data[].vision == true)
+├── _select_model()                      (selector interactivo agrupado por proveedor al iniciar)
 ├── _TeeWriter                           (duplica stdout/stderr a consola y fichero de log)
 ├── call_llm(image_bytes)                (envía imagen al LLM en streaming SSE, devuelve texto)
 ├── convert_pdf_to_images(pdf, out)      (convierte cada página de un PDF a PNG y llama al LLM)
@@ -30,8 +34,12 @@ ocr.py
 
 ### Flujo de datos
 
-1. Al iniciar, `_select_model()` consulta la API de LM Studio (`/api/v1/models`) y muestra una lista interactiva
-   de modelos LLM disponibles. El usuario puede elegir uno (0 = modelo cargado). Si no hay modelos o se pulsa Enter sin seleccionar, el programa **sale**.
+1. Al iniciar, `_select_model()` consulta en orden LM Studio → Ollama → Splash (5s de timeout por proveedor):
+   LM Studio vía `/api/v1/models` (filtra `type == "llm"` y `capabilities.vision`), Ollama vía `/api/tags`
+   (filtra `completion` + `vision` en `capabilities`) y Splash vía `/v1/models` (filtra `vision == true`).
+   El modelo cargado se marca en LM Studio (`loaded_instances`) y en Ollama (modelo de `/api/ps` presente en la lista).
+   El usuario elige un modelo de una lista agrupada por proveedor con numeración continua 1..N; si no hay
+   modelos válidos o el usuario cancela (q), el programa **termina con código distinto de 0**.
 2. El usuario coloca PDFs o directorios con imágenes en `DATOS_DIR` (por defecto `./datos`).
 3. `_collect_items()` recorre el árbol **recursivamente** con `rglob`: encuentra todos los PDFs en cualquier nivel y todos los directorios que contienen directamente imágenes PNG/JPEG.
 4. `main()` lanza `convert_pdf_to_images` o `process_image_dir` por cada elemento encontrado. El Markdown de salida se guarda **junto al fichero fuente** (en el mismo directorio que el PDF o el directorio de imágenes).
@@ -75,15 +83,19 @@ poetry install --with dev  # incluye PyInstaller
 Copia `env-example` a `.env` y ajusta los valores:
 
 ```
-LLM_BASE_URL=http://localhost:1234/v1   # URL base de la API compatible con OpenAI
-DATOS_DIR=./datos                        # directorio con los archivos de entrada
-LOGS_DIR=./logs                          # directorio donde se guardan los logs
+LLM_BASE_URL=http://localhost:1234/v1        # URL base de LM Studio (con /v1)
+OLLAMA_BASE_URL=http://127.0.0.1:11434/v1   # URL base de Ollama (con /v1)
+SPLASH_BASE_URL=http://127.0.0.1:8000/v1    # URL base de Splash (con /v1)
+DATOS_DIR=./datos                           # directorio con los archivos de entrada
+LOGS_DIR=./logs                           # directorio donde se guardan los logs
 MAX_LONG_SIDE=1288                       # píxeles del lado largo al escalar imágenes
 STREAM_CHUNK_TIMEOUT=300                 # segundos máximos de espera por respuesta
 MAX_CONSECUTIVE_ERRORS=3                 # errores consecutivos antes de abortar
 MAX_TOKENS=4096                          # tokens máximos de salida por página
 DEBUG=false                              # activa el log de chunks SSE en crudo
 ```
+
+Nota de URL: las URLs de LM Studio y Ollama se usan con `/v1` y el sufijo se quita antes de llamar a sus endpoints `/api/...`; Splash consume `/v1/models` directamente.
 
 **Nota:** el `.env` debe situarse junto al binario (`sys.executable`) cuando se usa el ejecutable compilado, o junto a `ocr.py` en desarrollo. El modelo siempre se selecciona de forma interactiva al iniciar, no desde `.env`.
 
@@ -140,8 +152,8 @@ Al modificar la lógica de escritura del Markdown, asegurarse de que `get_last_p
 ## Límites y notas importantes
 
 - El programa usa `termios`/`tty`/`select` (Unix only). **No es compatible con Windows** sin cambios.
-- El LLM debe estar corriendo y accesible en `LLM_BASE_URL` antes de ejecutar el programa.
-- `_select_model()` consulta la API de LM Studio al iniciar: si no hay modelos disponibles o el usuario pulsa Enter sin seleccionar, el programa **sale** sin procesar nada.
+- El LLM debe estar corriendo y accesible en la URL del proveedor elegido antes de ejecutar el programa.
+- `_select_model()` consulta los tres proveedores al iniciar (LM Studio → Ollama → Splash): si no hay ningún modelo válido, o el usuario cancela con `q`, el programa **termina con error** sin procesar nada.
 - Si `finish_reason == "length"`, el programa **dobla automáticamente** `MAX_TOKENS` y reintenta la misma página.
-- La cancelación de una petición en curso se realiza cerrando el socket HTTP y enviando una petición `POST .../cancel` al servidor LLM (específico de LM Studio).
+- La cancelación de una petición en curso se realiza cerrando el socket HTTP; además, en LM Studio se envía una petición `POST .../cancel` al servidor (específico de LM Studio).
 - Los metadatos YAML (bloque `---`) que el modelo puede incluir al inicio de la respuesta se eliminan automáticamente antes de escribir el Markdown.

@@ -16,7 +16,7 @@
 
 ## 4. Documentación y verificación final
 
-- [ ] 4.1 Actualizar `AGENTS.md` (arquitectura, configuración y comportamiento de selección) — verificar leyendo las secciones actualizadas para confirmar coherencia
+- [x] 4.1 Actualizar `AGENTS.md` (arquitectura, configuración y comportamiento de selección) — verificar leyendo las secciones actualizadas para confirmar coherencia
 - [ ] 4.2 Verificación final: ejecutar el programa en pipe sobre un directorio vacío y confirmar que imprime «Modelo: <modelo> (<proveedor>)» seguido del mensaje de «sin archivos» — verificar probando los tres proveedores con la entrada de datos existente
 
 ## Workflow follow-up
